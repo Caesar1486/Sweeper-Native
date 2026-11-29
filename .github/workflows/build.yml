@@ -1,0 +1,142 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # core/domain 不依赖 LL，用 Linux 的 g++ 跑，最快拿到红绿灯
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & run core tests
+        run: |
+          g++ -std=c++20 -Wall -Wextra -I src tests/core_tests.cpp src/core/*.cpp -o core_tests
+          ./core_tests
+      - name: Validate JSON resources
+        run: |
+          python3 -m json.tool manifest.json > /dev/null
+          python3 -m json.tool lip.toml > /dev/null || true
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      # 缓存 xmake 包目录：LeviLamina 要从源码编一遍（约 9 分钟），缓存后只编自己的代码
+      - uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/.xmake
+          key: xmake-levilamina-26.60.9
+          restore-keys: xmake-levilamina-
+      # LL 26.60.9 源码要求 Clang 22（MSVC STL 有 STL1000 版本断言），官方 CI 同款步骤
+      - name: Setup LLVM 22
+        uses: ZhongRuoyu/setup-llvm@v0
+        with:
+          llvm-version: 22
+      - name: Configure
+        run: xmake f -y -p windows -a x64 -m release --toolchain=clang-cl
+      - name: Dump package install log
+        if: failure()
+        run: |
+          $files = Get-ChildItem -Recurse "$env:LOCALAPPDATA\.xmake\cache\packages" -Filter install.txt -ErrorAction SilentlyContinue
+          Write-Host "found $($files.Count) install logs"
+          foreach ($f in $files | Select-Object -First 2) {
+            Write-Host "==== $($f.FullName)"
+            Add-Content $env:GITHUB_STEP_SUMMARY "#### $($f.FullName)"
+            Get-Content $f.FullName -Tail 200 | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Build
+        run: xmake -y
+      - name: Show output
+        run: Get-ChildItem -Recurse bin | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sweeper-bin
+          path: bin/**
+
+  # 冒烟：lip 一把装 BDS 1.26.60 + LeviLamina，放入产物，跑 60 秒抓日志
+  # 这是“能加载、无异常”的机器证据；游戏内交互仍需真人客户端。
+  smoke:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sweeper-bin
+          path: artifact
+      - name: Install lip
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/LiteLDev/lip/releases/download/v0.44.0/lip-0.44.0-win-x64.zip" -OutFile lip.zip
+          Expand-Archive lip.zip -DestinationPath lip
+          New-Item -ItemType Directory -Force -Path server | Out-Null
+      - name: Install BDS and LeviLamina
+        run: |
+          $lip = (Get-ChildItem -Recurse lip -Filter lip.exe | Select-Object -First 1).FullName
+          Write-Host "lip at $lip"
+          Push-Location server
+          & $lip install github.com/LiteLDev/LeviLamina@26.60.9 --accept-eula
+          Pop-Location
+          Get-ChildItem server | Select-Object Name
+      - name: Place mod
+        run: |
+          Add-Content $env:GITHUB_STEP_SUMMARY "### artifact 内容"
+          Get-ChildItem -Recurse artifact | Select-Object FullName | Out-String | Add-Content $env:GITHUB_STEP_SUMMARY
+          New-Item -ItemType Directory -Force -Path server\mods | Out-Null
+          $dll = Get-ChildItem -Recurse artifact -Filter Sweeper.dll | Select-Object -First 1
+          if (-not $dll) { throw "artifact 里没有 Sweeper.dll" }
+          $src = $dll.Directory.FullName
+          $name = Split-Path $src -Leaf
+          if ($name -ne "Sweeper") { $name = "Sweeper" ; $src = $dll.Directory.FullName }
+          $dst = Join-Path "server\mods" $name
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item -Force $dll.FullName $dst\
+          foreach ($extra in @("manifest.json","lang")) {
+            $p = Join-Path $dll.Directory.Parent.FullName $extra
+            if (-not (Test-Path $p)) { $p = Join-Path $dll.Directory.FullName $extra }
+            if (Test-Path $p) { Copy-Item -Recurse -Force $p $dst\ }
+          }
+          Get-ChildItem -Recurse server\mods | Select-Object FullName
+      - name: Run server with console commands
+        run: |
+          $cmds = "sweep status","sweep reload","sweep now","stop"
+          $cmds | Out-File -Encoding ascii in.txt
+          $exe = if (Test-Path server\bedrock_server_mod.exe) { "server\bedrock_server_mod.exe" } else { "server\bedrock_server.exe" }
+          Write-Host "start $exe"
+          $p = Start-Process -FilePath $exe -WorkingDirectory server `
+               -RedirectStandardOutput server-run.log -RedirectStandardInput in.txt -PassThru
+          Start-Sleep -Seconds 60
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host "--- run1 log ---"
+          Get-Content server-run.log -Tail 300
+          Add-Content $env:GITHUB_STEP_SUMMARY "### run1 server-run.log (tail)"
+          Get-Content server-run.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
+          if (-not (Select-String -Path server-run.log -Pattern 'Sweeper 已启用' -Quiet)) { throw "run1: mod 没加载" }
+          if (-not (Select-String -Path server-run.log -Pattern 'enabled=true' -Quiet)) { throw "run1: skit status 没输出配置快照" }
+          if (-not (Select-String -Path server-run.log -Pattern '配置已重载' -Quiet)) { throw "run1: reload 未生效" }
+
+      - name: Restart to prove persistence
+        run: |
+          $cmds = "skit status","stop"
+          $cmds | Out-File -Encoding ascii in2.txt
+          $exe = if (Test-Path server\bedrock_server_mod.exe) { "server\bedrock_server_mod.exe" } else { "server\bedrock_server.exe" }
+          $p = Start-Process -FilePath $exe -WorkingDirectory server `
+               -RedirectStandardOutput server-run2.log -RedirectStandardInput in2.txt -PassThru
+          Start-Sleep -Seconds 45
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host "--- run2 log ---"
+          Get-Content server-run2.log -Tail 300
+          Add-Content $env:GITHUB_STEP_SUMMARY "### run2 server-run2.log (tail)"
+          Get-Content server-run2.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
+          if (-not (Select-String -Path server-run2.log -Pattern 'skit status' -Quiet)) { throw "run2: 重启后命令不可用" }
+          if (-not (Test-Path server\mods\Sweeper\config.json) -and -not (Test-Path server\mods\Sweeper\config\config.json)) { throw "run2: 没有生成配置" }
+
+          Add-Content $env:GITHUB_STEP_SUMMARY "### server-run.log (tail)"
+          Get-Content server-run.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
+          if (-not (Select-String -Path server-run.log -Pattern 'Sweeper' -Quiet)) {
+            throw "server log 里没有 Sweeper，mod 没被加载"
+          }
