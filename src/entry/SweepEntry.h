@@ -1,0 +1,26 @@
+#pragma once
+
+#include <string>
+
+#include "domain/Sweeper.h"
+#include "infra/Log.h"
+
+namespace sweeper::entry {
+
+class SweepEntry {
+public:
+    SweepEntry(domain::Sweeper& sweeper, Log& log) : mSweeper(sweeper), mLog(log) {}
+
+    bool registerCommands();
+    bool subscribeTicker();
+    void unsubscribeTicker();
+
+private:
+    domain::Sweeper& mSweeper;
+    Log&             mLog;
+    bool             mRegistered{false};
+    ll::event::ListenerPtr mTickListener;
+    int                    mTicks{0};
+};
+
+} // namespace sweeper::entry
