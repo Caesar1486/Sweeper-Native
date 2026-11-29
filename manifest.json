@@ -1,0 +1,8 @@
+{
+    "name": "Sweeper",
+    "entry": "Sweeper.dll",
+    "version": "2.0.0",
+    "type": "native",
+    "author": "忧渊 (Caesar1486)",
+    "description": "Sweeper - 扫地机：按维度上限清理超量掉落物，可选择性清理生物，保留命名/驯服/白名单实体"
+}
