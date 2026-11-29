@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "ll/api/event/EventBus.h"
+
 #include "domain/Sweeper.h"
 #include "infra/Log.h"
 
