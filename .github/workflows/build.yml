@@ -133,7 +133,7 @@ jobs:
           Add-Content $env:GITHUB_STEP_SUMMARY "### run2 server-run2.log (tail)"
           Get-Content server-run2.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
           if (-not (Select-String -Path server-run2.log -Pattern 'Sweeper 已启用' -Quiet)) { throw "run2: 重启后命令不可用" }
-          if (-not (Test-Path server\mods\Sweeper\config.json) -and -not (Test-Path server\mods\Sweeper\config\config.json)) { throw "run2: 没有生成配置" }
+          if (-not (Test-Path server\mods\Sweeper\config.json)) { throw "run2: 没有生成 config.json" }
 
           Add-Content $env:GITHUB_STEP_SUMMARY "### server-run.log (tail)"
           Get-Content server-run.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
