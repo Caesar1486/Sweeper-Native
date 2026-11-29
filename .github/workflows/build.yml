@@ -116,12 +116,12 @@ jobs:
           Add-Content $env:GITHUB_STEP_SUMMARY "### run1 server-run.log (tail)"
           Get-Content server-run.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
           if (-not (Select-String -Path server-run.log -Pattern 'Sweeper 已启用' -Quiet)) { throw "run1: mod 没加载" }
-          if (-not (Select-String -Path server-run.log -Pattern 'enabled=true' -Quiet)) { throw "run1: skit status 没输出配置快照" }
+          if (-not (Select-String -Path server-run.log -Pattern 'enabled=true' -Quiet)) { throw "run1: sweep status 没输出配置快照" }
           if (-not (Select-String -Path server-run.log -Pattern '配置已重载' -Quiet)) { throw "run1: reload 未生效" }
 
       - name: Restart to prove persistence
         run: |
-          $cmds = "skit status","stop"
+          $cmds = "sweep status","stop"
           $cmds | Out-File -Encoding ascii in2.txt
           $exe = if (Test-Path server\bedrock_server_mod.exe) { "server\bedrock_server_mod.exe" } else { "server\bedrock_server.exe" }
           $p = Start-Process -FilePath $exe -WorkingDirectory server `
@@ -132,7 +132,7 @@ jobs:
           Get-Content server-run2.log -Tail 300
           Add-Content $env:GITHUB_STEP_SUMMARY "### run2 server-run2.log (tail)"
           Get-Content server-run2.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
-          if (-not (Select-String -Path server-run2.log -Pattern 'skit status' -Quiet)) { throw "run2: 重启后命令不可用" }
+          if (-not (Select-String -Path server-run2.log -Pattern 'sweep status' -Quiet)) { throw "run2: 重启后命令不可用" }
           if (-not (Test-Path server\mods\Sweeper\config.json) -and -not (Test-Path server\mods\Sweeper\config\config.json)) { throw "run2: 没有生成配置" }
 
           Add-Content $env:GITHUB_STEP_SUMMARY "### server-run.log (tail)"
