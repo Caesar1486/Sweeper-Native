@@ -9,7 +9,7 @@ namespace sweeper::entry {
 
 class SweepEntry {
 public:
-    SweepEntry(domain::Sweeper& sweeper, Log& log) : mSweeper(sweeper), mLog(log) {}
+    SweepEntry(domain::Sweeper& sweeper, infra::Log& log) : mSweeper(sweeper), mLog(log) {}
 
     bool registerCommands();
     bool subscribeTicker();
@@ -17,7 +17,7 @@ public:
 
 private:
     domain::Sweeper& mSweeper;
-    Log&             mLog;
+    infra::Log&        mLog;
     bool             mRegistered{false};
     ll::event::ListenerPtr mTickListener;
     int                    mTicks{0};
