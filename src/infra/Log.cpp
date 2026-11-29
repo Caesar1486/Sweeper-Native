@@ -2,7 +2,7 @@
 
 #include <cctype>
 
-namespace starterkit::infra {
+namespace sweeper::infra {
 
 namespace {
 
@@ -66,4 +66,4 @@ void Log::emit(int level, std::string const& message) {
     }
 }
 
-} // namespace starterkit::infra
+} // namespace sweeper::infra
