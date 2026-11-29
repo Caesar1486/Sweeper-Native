@@ -31,8 +31,10 @@ core::NormalizedConfig SweepConfigFile::load() {
 
     std::ifstream file(mPath, std::ios::binary);
     if (!file) {
-        if (mLog) mLog->info("未找到 " + mPath.string() + "，使用内置默认（300 秒清一次掉落物）");
-        return core::normalize(raw);
+        core::NormalizedConfig fresh = core::normalize(raw);
+        save(fresh);
+        if (mLog) mLog->info("未找到 " + mPath.string() + "，已写出默认配置（300 秒清一次掉落物）");
+        return fresh;
     }
 
     std::error_code ec;
@@ -77,6 +79,28 @@ core::NormalizedConfig SweepConfigFile::load() {
         for (auto const& warning : normalized.warnings) mLog->warn(warning);
     }
     return normalized;
+}
+
+void SweepConfigFile::save(core::NormalizedConfig const& config) {
+    json doc;
+    auto const& c            = config.config;
+    doc["enabled"]             = c.enabled;
+    doc["intervalSeconds"]     = c.intervalSeconds;
+    doc["maxItemsPerDimension"]= c.maxItemsPerDimension;
+    doc["maxMobsPerDimension"] = c.maxMobsPerDimension;
+    doc["cleanMobs"]           = c.cleanMobs;
+    doc["keepNameTagged"]      = c.keepNameTagged;
+    doc["keepTamed"]           = c.keepTamed;
+    doc["announce"]            = c.announce;
+    doc["whitelist"]           = c.whitelist;
+    doc["dimensions"] = json::array();
+    for (auto dim : c.dimensions) doc["dimensions"].push_back(dim);
+    std::ofstream out(mPath, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        if (mLog) mLog->error("写配置失败：" + mPath.string());
+        return;
+    }
+    out << doc.dump(4) << '\n';
 }
 
 } // namespace sweeper::infra

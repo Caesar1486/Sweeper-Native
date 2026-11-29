@@ -15,6 +15,8 @@ public:
 
     [[nodiscard]] core::NormalizedConfig load();
 
+    void save(core::NormalizedConfig const& config);
+
 private:
     std::filesystem::path mPath;
     Log*                  mLog;
