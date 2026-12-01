@@ -109,4 +109,26 @@ bool dimensionAllowed(std::vector<int> const& allowedDimensions, int dimensionId
     return std::find(allowedDimensions.begin(), allowedDimensions.end(), dimensionId) != allowedDimensions.end();
 }
 
+std::string normalizeEntityType(std::string_view typeId) {
+    std::string out(typeId);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    constexpr std::string_view kVersionSuffix = "_v2";
+    if (out.size() > kVersionSuffix.size() && out.compare(out.size() - kVersionSuffix.size(), kVersionSuffix.size(), kVersionSuffix) == 0) {
+        out.resize(out.size() - kVersionSuffix.size());
+    }
+    return out;
+}
+
+bool matchesWhitelist(std::string_view typeId, std::vector<std::string> const& whitelist) {
+    if (whitelist.empty() || typeId.empty()) return false;
+    std::string const id = normalizeEntityType(typeId);
+    for (auto const& entry : whitelist) {
+        std::string const candidate = normalizeEntityType(entry);
+        if (candidate == id) return true;
+        // 表里只写 "villager" 的人不少，缺命名空间时按原版补上再比一次
+        if (candidate.find(':') == std::string::npos && id == "minecraft:" + candidate) return true;
+    }
+    return false;
+}
+
 } // namespace sweeper::core

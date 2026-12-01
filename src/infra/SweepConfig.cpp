@@ -38,6 +38,18 @@ double readDouble(json const& node, char const* key, double fallback) {
     return value;
 }
 
+// MSVC 的 std::filesystem::rename 目标存在时能覆盖，但别的实现和网络盘不一定，
+// 失败了删一次再试，别让配置卡在 .tmp 上。
+bool moveFile(std::filesystem::path const& from, std::filesystem::path const& to) {
+    std::error_code ec;
+    std::filesystem::rename(from, to, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    std::filesystem::remove(to, ignored);
+    std::filesystem::rename(from, to, ec);
+    return !ec;
+}
+
 } // namespace
 
 core::NormalizedConfig SweepConfigFile::load() {
@@ -46,6 +58,12 @@ core::NormalizedConfig SweepConfigFile::load() {
 
     std::ifstream file(mPath, std::ios::binary);
     if (!file) {
+        std::error_code existsEc;
+        if (std::filesystem::exists(mPath, existsEc)) {
+            // 文件在，只是打不开：权限不对或者被别的程序占了。这时候写回去只会把人家那份盖掉
+            if (mLog) mLog->error("配置文件打不开，本次按默认值跑（不会覆盖原文件）：" + mPath.string());
+            return core::normalize(raw);
+        }
         core::NormalizedConfig fresh = core::normalize(raw);
         save(fresh);
         if (mLog) mLog->info("未找到 " + mPath.string() + "，已写出默认配置（300 秒清一次掉落物）");
@@ -63,8 +81,17 @@ core::NormalizedConfig SweepConfigFile::load() {
     buffer << file.rdbuf();
     json doc = json::parse(buffer.str(), nullptr, false);
     if (doc.is_discarded() || !doc.is_object()) {
-        if (mLog) mLog->error("配置文件不是合法 JSON，回退默认：" + mPath.string());
-        return core::normalize(raw);
+        // 坏掉的那份留个现场再盖。多数情况只是手多打了个逗号，服主还想要回去改
+        auto            backup = mPath;
+        backup += ".bad";
+        bool const      kept   = moveFile(mPath, backup);
+        auto            fresh  = core::normalize(raw);
+        save(fresh);
+        if (mLog) {
+            mLog->error(kept ? "配置文件不是合法 JSON，原文件已挪到 " + backup.filename().string() + "，本次写回默认值"
+                             : "配置文件不是合法 JSON，且备份失败，本次按默认值跑：" + mPath.string());
+        }
+        return fresh;
     }
 
     raw.enabled              = readBool(doc, "enabled", raw.enabled);
@@ -129,17 +156,18 @@ void SweepConfigFile::save(core::NormalizedConfig const& config) {
             return;
         }
         out << doc.dump(4) << '\n';
+        out.flush(); // 不 flush 就看不出磁盘满：数据还在缓冲区里，流状态是好的
         if (!out) {
             if (mLog) mLog->error("写配置时磁盘出错：" + temp.string());
             out.close();
-            std::filesystem::remove(temp, ec);
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
             return;
         }
     }
 
-    std::filesystem::rename(temp, mPath, ec);
-    if (ec) {
-        if (mLog) mLog->error("配置改名失败：" + ec.message());
+    if (!moveFile(temp, mPath)) {
+        if (mLog) mLog->error("配置改名失败，新配置没生效：" + mPath.string());
         std::error_code ignored;
         std::filesystem::remove(temp, ignored);
     }

@@ -44,8 +44,8 @@ double squaredDistanceToNearestPlayer(::Vec3 const& pos, std::vector<::Player*> 
     return best;
 }
 
-bool isWhitelisted(std::string const& type, std::vector<std::string> const& whitelist) {
-    return std::find(whitelist.begin(), whitelist.end(), type) != whitelist.end();
+bool isWhitelisted(std::string_view type, std::vector<std::string> const& whitelist) {
+    return core::matchesWhitelist(type, whitelist);
 }
 
 // 玩家骑着或坐着的实体，清掉会让人从半空掉下来，物品栏里的东西还可能跟着没。算"在用"。
@@ -174,8 +174,14 @@ SweepReport Sweeper::run() {
 
     // 广播直接用第一趟收的玩家名单，不再让 Level 重新遍历一遍：同一次快照，也省一次回调
     if (config.announce && (report.removedItems > 0 || report.removedMobs > 0)) {
-        std::string text = "扫地机：清理掉落物 " + std::to_string(report.removedItems) + " 个";
-        if (report.removedMobs > 0) text += "，生物 " + std::to_string(report.removedMobs) + " 只";
+        // 只清生物的时候别播成"清理掉落物 0 个"
+        std::string parts;
+        if (report.removedItems > 0) parts += "掉落物 " + std::to_string(report.removedItems) + " 个";
+        if (report.removedMobs > 0) {
+            if (!parts.empty()) parts += "、";
+            parts += "生物 " + std::to_string(report.removedMobs) + " 只";
+        }
+        std::string const text = "扫地机：清了 " + parts;
         for (auto const& state : dims) {
             for (auto* player : state.players) {
                 player->sendMessage(text);

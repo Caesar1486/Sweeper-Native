@@ -50,4 +50,9 @@ struct Candidate {
 
 [[nodiscard]] bool dimensionAllowed(std::vector<int> const& allowedDimensions, int dimensionId);
 
+// 基岩版同一个东西经常带 _v2 后缀（村民就是 minecraft:villager_v2）。
+// 配置里写成哪种都该认，否则默认白名单第一条就是摆设。
+[[nodiscard]] std::string normalizeEntityType(std::string_view typeId);
+[[nodiscard]] bool matchesWhitelist(std::string_view typeId, std::vector<std::string> const& whitelist);
+
 } // namespace sweeper::core

@@ -22,21 +22,30 @@ std::string maskSecrets(std::string text) {
     out.reserve(text.size());
     size_t i{};
     while (i < text.size()) {
+        bool const hex = isHex(text[i]);
+        if (!hex && !isDigit(text[i])) {
+            out.push_back(text[i]);
+            ++i;
+            continue;
+        }
+
         size_t run = i;
-        bool   hex = isHex(text[i]);
         while (run < text.size() && (hex ? isHex(text[run]) : isDigit(text[run]))) {
             ++run;
         }
-        const size_t length     = run - i;
-        bool const   allDigits  = std::all_of(text.begin() + static_cast<long>(i), text.begin() + static_cast<long>(run), isDigit);
+        auto const length = run - i;
+
+        // '0'-'9' 同时算 hex，所以数字串也会走上面那个分支，得单独数一遍才知道是不是纯数字。
+        bool allDigits = true;
+        for (size_t k = i; k < run && allDigits; ++k) allDigits = isDigit(text[k]);
+
         if ((allDigits && length >= 16) || (hex && length >= 32)) {
             out.append(text, i, 4);
             out += "****";
-            i = run;
-            continue;
+        } else {
+            out.append(text, i, length); // 整段搬过去。以前一个字符一个字符挪，十五位数字要重扫十五遍
         }
-        out.push_back(text[i]);
-        ++i;
+        i = run;
     }
     return out;
 }

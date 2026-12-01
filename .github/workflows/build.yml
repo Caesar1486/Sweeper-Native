@@ -129,6 +129,7 @@ jobs:
           if (-not (Select-String -Path server-run.log -Pattern 'enabled=true' -Quiet)) { throw "run1: sweep status 没输出配置快照" }
           if (-not (Select-String -Path server-run.log -Pattern 'protect=' -Quiet)) { throw "run1: status 没输出保护半径，装上的不是这版" }
           if (-not (Select-String -Path server-run.log -Pattern '配置已重载' -Quiet)) { throw "run1: reload 未生效" }
+          if (-not (Select-String -Path server-run.log -Pattern '上次清理' -Quiet)) { throw "run1: status 没有上次清理时间，装上的不是这版" }
           $cfg = Get-Content server\mods\Sweeper\config.json -Raw | ConvertFrom-Json
           if ($null -eq $cfg.protectRadius) { throw "run1: config.json 缺 protectRadius" }
           if ($cfg.protectRadius -ne 16) { throw "run1: 默认保护半径不是 16，实际 $($cfg.protectRadius)" }

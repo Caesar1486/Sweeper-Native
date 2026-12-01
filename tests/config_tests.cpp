@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include "infra/SweepConfig.h"
 
@@ -58,6 +59,26 @@ int main() {
         check(c.config.maxItemsPerDimension == 200, "坏 JSON 回退默认");
     }
 
+    // 4b) 坏掉的那份得留现场再盖，不然服主下次启动还是接到同样的错
+    {
+        std::filesystem::path backup = p;
+        backup += ".bad";
+        std::filesystem::remove(backup);
+
+        std::ofstream out(p);
+        out << "{ broken again ";
+
+        SweepConfigFile f(p, nullptr);
+        auto c = f.load();
+        check(c.config.maxItemsPerDimension == 200, "第二次坏 JSON 也回退默认");
+        check(std::filesystem::exists(backup), "坏文件被挪到 .bad 留现场");
+
+        std::ifstream written(p);
+        std::stringstream dump;
+        dump << written.rdbuf();
+        check(dump.str().find("\"maxItemsPerDimension\"") != std::string::npos, "坏的被换成了新默认");
+    }
+
     // 5) 越界半径被钳制
     {
         std::ofstream out(p);
@@ -105,6 +126,19 @@ int main() {
         check(!std::filesystem::exists(deep.string() + ".tmp"), "没留下 .tmp 半成品");
         auto again = f.load();
         check(again.config.protectRadius == 32.0, "深路径写进去能读回来");
+    }
+
+    // 9) 日志打码：只有真敏感的串要盖，别的原样留着
+    {
+        using sweeper::infra::maskSecrets;
+        check(maskSecrets("2535423456789012345") == "2535****", "19 位 XUID 打码");
+        check(maskSecrets("1735689600") == "1735689600", "10 位时间戳不动");
+        check(maskSecrets("123456789012345") == "123456789012345", "15 位数字整段留下");
+        check(maskSecrets("a3f9c2d1b8e7f6a5c4d3b2a1f0e9d8c7") == "a3f9****", "32 位 hex 打码");
+        check(maskSecrets("deadbeef") == "deadbeef", "8 位 hex 不动");
+        check(maskSecrets("掉落物 -37 个") == "掉落物 -37 个", "中文和短数字不碰");
+        check(maskSecrets("") == "", "空串不出事");
+        check(maskSecrets("id 1234 abcd") == "id 1234 abcd", "短串混排不乱");
     }
 
     std::printf("config: %d checks, %d failures\n", checks, fails);

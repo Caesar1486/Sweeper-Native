@@ -54,6 +54,18 @@ int main() {
     check(dimensionAllowed({}, 0), "空维度表 = 全部允许");
     check(!dimensionAllowed({0, 2}, 1), "下界被排除");
 
+    // 村民实体的 id 带 _v2，配置里多半写的是不带后缀的那个
+    check(matchesWhitelist("minecraft:villager_v2", {"minecraft:villager"}), "村民 _v2 也认得不带后缀的写法");
+    check(matchesWhitelist("minecraft:villager", {"minecraft:villager_v2"}), "反过来写带后缀的也认");
+    check(!matchesWhitelist("minecraft:zombie", {"minecraft:villager"}), "僵尸不在白名单里");
+    check(!matchesWhitelist("minecraft:villager_v2", {}), "空白名单谁都不保护");
+    check(normalizeEntityType("Minecraft:Villager_V2") == "minecraft:villager", "大小写和后缀一起归一");
+    check(normalizeEntityType("minecraft:item") == "minecraft:item", "没后缀的原样返回");
+
+    // 白名单只写类型名、不写命名空间，也得认
+    check(matchesWhitelist("minecraft:iron_golem", {"iron_golem"}), "缺 minecraft: 前缀也认得");
+    check(!matchesWhitelist("minecraft:zombie", {"iron_golem"}), "缺前缀也不会串味");
+
     std::printf("core: %d checks, %d failures\n", checks, fails);
     return fails == 0 ? 0 : 1;
 }
