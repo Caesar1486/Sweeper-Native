@@ -1,5 +1,7 @@
 #include "infra/SweepConfig.h"
 
+#include <climits>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
@@ -18,9 +20,22 @@ bool readBool(json const& node, char const* key, bool fallback) {
     return it != node.end() && it->is_boolean() ? it->get<bool>() : fallback;
 }
 
+// 服主手写 300.0 或者 "300" 都常见，这里一律当整数读，越界就当没写
 int readInt(json const& node, char const* key, int fallback) {
     auto it = node.find(key);
-    return it != node.end() && it->is_number_integer() ? it->get<int>() : fallback;
+    if (it == node.end() || !it->is_number()) return fallback;
+    double const value = it->get<double>();
+    if (!std::isfinite(value)) return fallback;
+    if (value < static_cast<double>(INT_MIN) || value > static_cast<double>(INT_MAX)) return fallback;
+    return static_cast<int>(value);
+}
+
+double readDouble(json const& node, char const* key, double fallback) {
+    auto it = node.find(key);
+    if (it == node.end() || !it->is_number()) return fallback;
+    double const value = it->get<double>();
+    if (!std::isfinite(value)) return fallback;
+    return value;
 }
 
 } // namespace
@@ -60,6 +75,7 @@ core::NormalizedConfig SweepConfigFile::load() {
     raw.keepNameTagged       = readBool(doc, "keepNameTagged", raw.keepNameTagged);
     raw.keepTamed            = readBool(doc, "keepTamed", raw.keepTamed);
     raw.announce             = readBool(doc, "announce", raw.announce);
+    raw.protectRadius        = readDouble(doc, "protectRadius", raw.protectRadius);
 
     if (auto it = doc.find("whitelist"); it != doc.end() && it->is_array()) {
         raw.whitelist.clear();
@@ -70,7 +86,10 @@ core::NormalizedConfig SweepConfigFile::load() {
     if (auto it = doc.find("dimensions"); it != doc.end() && it->is_array()) {
         raw.dimensions.clear();
         for (auto const& entry : *it) {
-            if (entry.is_number_integer()) raw.dimensions.push_back(entry.get<int>());
+            if (!entry.is_number()) continue; // 写 0.0 也认，别静默丢掉
+            double const value = entry.get<double>();
+            if (!std::isfinite(value)) continue;
+            raw.dimensions.push_back(static_cast<int>(value));
         }
     }
 
@@ -92,15 +111,38 @@ void SweepConfigFile::save(core::NormalizedConfig const& config) {
     doc["keepNameTagged"]      = c.keepNameTagged;
     doc["keepTamed"]           = c.keepTamed;
     doc["announce"]            = c.announce;
+    doc["protectRadius"]       = c.protectRadius;
     doc["whitelist"]           = c.whitelist;
     doc["dimensions"] = json::array();
     for (auto dim : c.dimensions) doc["dimensions"].push_back(dim);
-    std::ofstream out(mPath, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        if (mLog) mLog->error("写配置失败：" + mPath.string());
-        return;
+    std::error_code ec;
+    std::filesystem::create_directories(mPath.parent_path(), ec); // 目录不在就建，否则第一次写必然失败
+
+    // 先写 .tmp 再改名。BDS 崩在写的中间也不会留下半个 JSON —— 那会让下次启动回退默认值，
+    // 服主调了半天的配置就白调了。
+    auto            temp = mPath;
+    temp += ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            if (mLog) mLog->error("写配置失败：" + temp.string());
+            return;
+        }
+        out << doc.dump(4) << '\n';
+        if (!out) {
+            if (mLog) mLog->error("写配置时磁盘出错：" + temp.string());
+            out.close();
+            std::filesystem::remove(temp, ec);
+            return;
+        }
     }
-    out << doc.dump(4) << '\n';
+
+    std::filesystem::rename(temp, mPath, ec);
+    if (ec) {
+        if (mLog) mLog->error("配置改名失败：" + ec.message());
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+    }
 }
 
 } // namespace sweeper::infra

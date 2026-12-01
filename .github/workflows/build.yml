@@ -15,6 +15,16 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -I src tests/core_tests.cpp src/core/*.cpp -o core_tests
           ./core_tests
+      # domain/infra 走 tests/stub 下的假 LL 头，不碰真 SDK 也能验证清理逻辑
+      - name: Build & run config/domain tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nlohmann-json3-dev
+          g++ -std=c++20 -Wall -Wextra -I src -I tests/stub tests/config_tests.cpp \
+              src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o config_tests
+          ./config_tests
+          g++ -std=c++20 -Wall -Wextra -I src -I tests/stub tests/domain_tests.cpp \
+              src/domain/Sweeper.cpp src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o domain_tests
+          ./domain_tests
       - name: Validate JSON resources
         run: |
           python3 -m json.tool manifest.json > /dev/null
@@ -117,7 +127,12 @@ jobs:
           Get-Content server-run.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
           if (-not (Select-String -Path server-run.log -Pattern 'Sweeper 已启用' -Quiet)) { throw "run1: mod 没加载" }
           if (-not (Select-String -Path server-run.log -Pattern 'enabled=true' -Quiet)) { throw "run1: sweep status 没输出配置快照" }
+          if (-not (Select-String -Path server-run.log -Pattern 'protect=' -Quiet)) { throw "run1: status 没输出保护半径，装上的不是这版" }
           if (-not (Select-String -Path server-run.log -Pattern '配置已重载' -Quiet)) { throw "run1: reload 未生效" }
+          $cfg = Get-Content server\mods\Sweeper\config.json -Raw | ConvertFrom-Json
+          if ($null -eq $cfg.protectRadius) { throw "run1: config.json 缺 protectRadius" }
+          if ($cfg.protectRadius -ne 16) { throw "run1: 默认保护半径不是 16，实际 $($cfg.protectRadius)" }
+          if (Select-String -Path server-run.log -Pattern 'Unhandled exception|std::terminate|Assertion failed' -Quiet) { throw "run1: 日志里有崩溃痕迹" }
 
       - name: Restart to prove persistence
         run: |
@@ -134,6 +149,9 @@ jobs:
           Get-Content server-run2.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
           if (-not (Select-String -Path server-run2.log -Pattern 'Sweeper 已启用' -Quiet)) { throw "run2: 重启后命令不可用" }
           if (-not (Test-Path server\mods\Sweeper\config.json)) { throw "run2: 没有生成 config.json" }
+          # 发布包不该再拖一个几 MB 的 pdb 出来
+          $pdb = Get-ChildItem -Recurse artifact -Filter *.pdb -ErrorAction SilentlyContinue
+          if ($pdb) { throw "artifact 里还有 pdb：$($pdb[0].Name)" }
 
           Add-Content $env:GITHUB_STEP_SUMMARY "### server-run.log (tail)"
           Get-Content server-run.log -Tail 300 | Add-Content $env:GITHUB_STEP_SUMMARY
