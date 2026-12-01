@@ -18,33 +18,27 @@ namespace sweeper::domain {
 
 namespace {
 
-// BDS 就主世界/下界/末地三个维度。用定长数组代替 std::map：不清一次场就建一堆树节点，
-// 还要为每个实体算一次哈希，纯粹是浪费。
+// BDS 就主世界/下界/末地三个维度。定长数组替 std::map：省掉每个实体一次哈希和一树的节点分配。
 constexpr int kDimensionSlots = 3;
 
 // 该维度一个玩家都没有时的"最近距离"。用 inf 而不是 1e18，配合 withinProtection 的 isfinite 判断，
-// 语义上就是"没有可见的玩家，不享受保护"。
+// 语义上就是"没人看着，不享受保护"。
 constexpr double kNoPlayerNearby = std::numeric_limits<double>::infinity();
-
-struct KindBucket {
-    std::vector<::Actor*>        actors;
-    std::vector<core::Candidate> candidates;
-};
 
 struct DimState {
     std::vector<::Player*> players;
-    KindBucket             items;
-    KindBucket             mobs;
+    std::vector<::Actor*>  items;
+    std::vector<::Actor*>  mobs;
 };
 
 double squaredDistanceToNearestPlayer(::Vec3 const& pos, std::vector<::Player*> const& players) {
     double best = kNoPlayerNearby;
     for (auto const* player : players) {
-        auto const&    at = player->getPosition();
-        double const   dx = static_cast<double>(pos.x) - static_cast<double>(at.x);
-        double const   dy = static_cast<double>(pos.y) - static_cast<double>(at.y);
-        double const   dz = static_cast<double>(pos.z) - static_cast<double>(at.z);
-        double const   d2 = dx * dx + dy * dy + dz * dz;
+        auto const&  at = player->getPosition();
+        double const dx = static_cast<double>(pos.x) - static_cast<double>(at.x);
+        double const dy = static_cast<double>(pos.y) - static_cast<double>(at.y);
+        double const dz = static_cast<double>(pos.z) - static_cast<double>(at.z);
+        double const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < best) best = d2;
     }
     return best;
@@ -54,25 +48,24 @@ bool isWhitelisted(std::string const& type, std::vector<std::string> const& whit
     return std::find(whitelist.begin(), whitelist.end(), type) != whitelist.end();
 }
 
-// 玩家正坐着或骑着的实体，清掉会让人从半空掉下来，物品栏里的东西还可能跟着没。算"在用"。
+// 玩家骑着或坐着的实体，清掉会让人从半空掉下来，物品栏里的东西还可能跟着没。算"在用"。
 bool inUseByPlayer(::Actor& actor) {
-    if (actor.getVehicle() != nullptr) return true; // 自己是被骑的那个（船、矿车、马上的玩家不算，玩家本来就不在候选里）
+    if (actor.getVehicle() != nullptr) return true; // 自己是乘客，比如坐在船里
     if (!actor.hasPassenger()) return false;
-    auto* rider = actor.getFirstPassenger();
+    auto* rider = actor.getFirstPassenger(); // 自己是被骑的，比如玩家骑着马
     return rider != nullptr && rider->isPlayer();
 }
 
-core::Candidate makeCandidate(std::size_t           index,
-                              ::Actor&              actor,
-                              DimState const&       dim,
+core::Candidate makeCandidate(std::size_t              index,
+                              ::Actor&                 actor,
+                              std::vector<::Player*> const& players,
                               core::SweepConfig const& config,
-                              bool                  isMob) {
+                              bool                     isMob) {
     core::Candidate candidate;
     candidate.index    = index;
-    candidate.distance = squaredDistanceToNearestPlayer(actor.getPosition(), dim.players);
+    candidate.distance = squaredDistanceToNearestPlayer(actor.getPosition(), players);
 
-    // 类型层面的保护：白名单（两类实体都认）、命名牌、已驯服（后两个只对生物有意义，
-    // 对掉落物调 isTame() 也行，但没必要，干脆不调）
+    // 类型层面的保护：白名单两类实体都认；命名牌和驯服只对生物有意义，掉落物不去问
     bool typeLevel = isWhitelisted(actor.getTypeName(), config.whitelist);
     if (!typeLevel && isMob) {
         typeLevel = (config.keepNameTagged && !actor.getNameTag().empty()) || (config.keepTamed && actor.isTame());
@@ -83,6 +76,28 @@ core::Candidate makeCandidate(std::size_t           index,
                                   || core::withinProtection(candidate.distance, config.protectRadius)
                                   || (isMob && inUseByPlayer(actor));
     return candidate;
+}
+
+// 清掉这一类里超出的部分，返回实际清掉的个数。
+// 提前返回很关键：大多数时候实体并没有超过上限，那时连距离都不该算。
+int sweepKind(std::vector<::Actor*> const&  targets,
+              std::vector<::Player*> const& players,
+              core::SweepConfig const&      config,
+              bool                          isMob) {
+    int const cap  = isMob ? config.maxMobsPerDimension : config.maxItemsPerDimension;
+    int const need = core::overflow(static_cast<int>(targets.size()), cap);
+    if (need <= 0) return 0;
+
+    std::vector<core::Candidate> candidates;
+    candidates.reserve(targets.size());
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        candidates.push_back(makeCandidate(i, *targets[i], players, config, isMob));
+    }
+
+    // 先挑后删：挑的过程只看快照，despawn 不会让后面的下标错位
+    auto const picks = core::pickRemovals(candidates, need);
+    for (auto index : picks) targets[index]->despawn();
+    return static_cast<int>(picks.size());
 }
 
 std::string describeRadius(double radius) {
@@ -114,58 +129,40 @@ SweepReport Sweeper::run() {
 
     std::array<DimState, kDimensionSlots> dims{};
 
-    // 第一趟只收玩家。世界再大玩家也就几十个，先把位置拿全，第二趟算距离时不用反复回查。
+    // 一趟走完：玩家进名单，实体按维度和类别归堆。这里只做位运算和入队，不碰距离。
     for (auto* actor : actors) {
-        if (actor == nullptr || !actor->isPlayer()) continue;
-        auto&     player = static_cast<::Player&>(*actor);
-        int const dim    = static_cast<int>(player.getDimensionId());
-        if (dim < 0 || dim >= kDimensionSlots) continue;
-        dims[dim].players.push_back(&player);
-    }
-
-    // 第二趟分类算候选。这一趟只读不写，实体列表还是刚拿到的快照，不会边遍历边变。
-    for (auto* actor : actors) {
-        if (actor == nullptr || actor->isPlayer()) continue;
+        if (actor == nullptr) continue;
 
         int const dim = static_cast<int>(actor->getDimensionId());
         if (dim < 0 || dim >= kDimensionSlots) continue;
+
+        if (actor->isPlayer()) {
+            dims[dim].players.push_back(static_cast<::Player*>(actor));
+            continue;
+        }
         if (!core::dimensionAllowed(config.dimensions, dim)) continue;
 
         bool const isItem = actor->hasCategory(::ActorCategory::Item);
         bool const isMob  = actor->hasCategory(::ActorCategory::Mob);
-        if (isItem == isMob) continue; // 两类都不沾（经验球、画、矿车），或者都沾，都不归这里管
+        if (isItem == isMob) continue; // 两类都不沾（经验球、画、船），或者都沾，都不归这里管
         if (isMob && !config.cleanMobs) continue;
 
-        auto&      bucket = isItem ? dims[dim].items : dims[dim].mobs;
-        auto const index  = bucket.actors.size();
-        bucket.actors.push_back(actor);
-        bucket.candidates.push_back(makeCandidate(index, *actor, dims[dim], config, isMob));
-
-        if (isItem) ++report.itemCount;
-        else ++report.mobCount;
+        if (isItem) {
+            dims[dim].items.push_back(actor);
+            ++report.itemCount;
+        } else {
+            dims[dim].mobs.push_back(actor);
+            ++report.mobCount;
+        }
     }
 
     for (int dim = 0; dim < kDimensionSlots; ++dim) {
         auto& state = dims[dim];
-        if (state.items.actors.empty() && state.mobs.actors.empty()) continue;
+        if (state.items.empty() && state.mobs.empty()) continue;
         ++report.dimensions;
 
-        auto const itemRemovals = core::pickRemovals(
-            state.items.candidates,
-            core::overflow(static_cast<int>(state.items.actors.size()), config.maxItemsPerDimension)
-        );
-        for (auto index : itemRemovals) state.items.actors[index]->despawn();
-        report.removedItems += static_cast<int>(itemRemovals.size());
-
-        // 收集阶段已经按 cleanMobs 过滤过，没打开这里就是空的
-        auto const mobRemovals = core::pickRemovals(
-            state.mobs.candidates,
-            core::overflow(static_cast<int>(state.mobs.actors.size()), config.maxMobsPerDimension)
-        );
-        for (auto index : mobRemovals) {
-            state.mobs.actors[index]->despawn();
-            ++report.removedMobs;
-        }
+        report.removedItems += sweepKind(state.items, state.players, config, false);
+        report.removedMobs += sweepKind(state.mobs, state.players, config, true);
     }
 
     report.remainingItems = std::max(0, report.itemCount - report.removedItems);
@@ -175,7 +172,7 @@ SweepReport Sweeper::run() {
                    std::to_string(report.removedMobs) + "，剩余掉落物 " + std::to_string(report.remainingItems));
     }
 
-    // 广播走第一趟收的玩家名单，不再让 Level 重新遍历一遍：同一次快照，也省一次回调。
+    // 广播直接用第一趟收的玩家名单，不再让 Level 重新遍历一遍：同一次快照，也省一次回调
     if (config.announce && (report.removedItems > 0 || report.removedMobs > 0)) {
         std::string text = "扫地机：清理掉落物 " + std::to_string(report.removedItems) + " 个";
         if (report.removedMobs > 0) text += "，生物 " + std::to_string(report.removedMobs) + " 只";
