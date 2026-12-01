@@ -115,14 +115,7 @@ g++ -std=c++20 -I src -I tests/stub tests/scenario_tests.cpp src/domain/Sweeper.
 
 ## 版本
 
-2.0.1，对应 LeviLamina 26.60.x。
-
-2.0.1 修的是 2.0.0 里几个只在真机上才冒头的问题：
-
-- 配置里的 `protectRadius` 读进来被当成布尔值，写 24 实际按 1 格算，看着配了其实等于没配
-- 自动清场的 tick 回调声明成 noexcept，里面漏一个异常就是 `std::terminate`，整服跟着走
-- `/sweep now` 在关掉广播的时候会说"没人在线"，其实是不想播
-- 配置写盘没 flush，磁盘满的时候检查不出来；坏掉的 JSON 只回退不备份，下次启动接着报同样的错
+1.0.0，对应 LeviLamina 26.60.x。
 
 ## 许可
 
