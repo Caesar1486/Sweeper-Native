@@ -1,11 +1,11 @@
 format = 4
-id = "github.com/Caesar1486/Sweeper"
-version = "26.60.0"
+id = "github.com/Caesar1486/Sweeper-Native"
+version = "2.0.0"
 
 [info]
 name = "Sweeper"
-description = "新手礼包：自动/手动发放、冷却制、按 XUID 记账 / Starter kit for LeviLamina"
-tags = ["platform:levilamina", "type:mod", "starterkit"]
+description = "扫地机：按维度上限清理超量掉落物，可选清理生物，保留命名/驯服/白名单实体"
+tags = ["platform:levilamina", "type:mod"]
 
 [[variants.""]]
 side = "server"
@@ -16,7 +16,7 @@ platform = "win-x64"
 
 [[variants."".assets]]
 type = "zip"
-urls = ["https://{{id}}/releases/download/v{{version}}/Sweeper-server-windows-x64.zip"]
+urls = ["https://{{id}}/releases/download/v{{version}}/Sweeper.zip"]
 place = [{ src = "Sweeper/", dest = "mods/Sweeper/" }]
 
-preserve_files = ["mods/Sweeper/config/config.json", "mods/Sweeper/data/claims.json"]
+preserve_files = ["mods/Sweeper/config.json"]

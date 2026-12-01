@@ -33,13 +33,32 @@ bool SweepEntry::registerCommands() {
     command.overload<EmptyParams>().text("status").execute(
         [this](CommandOrigin const&, CommandOutput& output, EmptyParams const&) {
             auto const& config = mSweeper.config();
+
+            std::string dimText;
+            for (auto dim : config.dimensions) {
+                if (!dimText.empty()) dimText += ',';
+                dimText += std::to_string(dim);
+            }
+            if (dimText.empty()) dimText = "全部";
+
             output.success(
-                "enabled={} interval={}s items<={}/dim mobs<={}/dim cleanMobs={}",
+                "enabled={} interval={}s items<={}/dim mobs<={}/dim cleanMobs={} protect={}格 dimensions={}",
                 config.enabled,
                 config.intervalSeconds,
                 config.maxItemsPerDimension,
                 config.maxMobsPerDimension,
-                config.cleanMobs
+                config.cleanMobs,
+                config.protectRadius,
+                dimText
+            );
+
+            // 顺手把保护规则也列出来，省得服主为了确认一项去开 config.json
+            output.success(
+                "保护规则：命名牌 {} / 驯服 {} / 白名单 {} 项 / 广播 {}",
+                config.keepNameTagged ? "留" : "清",
+                config.keepTamed ? "留" : "清",
+                config.whitelist.size(),
+                config.announce ? "开" : "关"
             );
         }
     );
@@ -47,12 +66,18 @@ bool SweepEntry::registerCommands() {
     command.overload<EmptyParams>().text("now").execute(
         [this](CommandOrigin const&, CommandOutput& output, EmptyParams const&) {
             auto report = mSweeper.run();
+            // 手动清过就把计时归零，否则间隔快到点时手动一按，几秒后自动又来一次，同样的东西清两遍
+            mTicks = 0;
             output.success(
-                "清场完成：掉落物 -{}，生物 -{}，维度 {} 个",
+                "清场完成：掉落物 -{}，生物 -{}，剩余掉落物 {}，维度 {} 个",
                 report.removedItems,
                 report.removedMobs,
+                report.remainingItems,
                 report.dimensions
             );
+            if (!report.announced && (report.removedItems > 0 || report.removedMobs > 0)) {
+                output.success("（没有玩家在线，广播没发出去）");
+            }
         }
     );
 

@@ -26,7 +26,7 @@ private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> mLastEmit;
 };
 
-// 把 16 位以上的十六进制串、10 位以上纯数字串打码，避免 XUID / IP 段直接进日志。
+// 把 16 位以上的纯数字（XUID）、32 位以上的十六进制（哈希/密钥）打码，避免直接落盘。
 [[nodiscard]] std::string maskSecrets(std::string text);
 
 } // namespace sweeper::infra

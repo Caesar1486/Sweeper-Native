@@ -2,13 +2,16 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace sweeper::core {
 
 namespace {
 
-constexpr int kMaxInterval = 86400;
-constexpr int kMaxCap      = 20000;
+constexpr int    kMaxInterval = 86400;
+constexpr int    kMaxCap      = 20000;
+constexpr double kMaxRadius   = 256.0;
+constexpr double kDefaultRadius = 16.0;
 
 std::string trimLower(std::string value) {
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), [](unsigned char c) { return !std::isspace(c); }));
@@ -30,6 +33,11 @@ NormalizedConfig normalize(SweepConfig input) {
     out.config.keepTamed               = input.keepTamed;
     out.config.announce                = input.announce;
 
+    // NaN / inf 会让 clamp 失效，先兜回默认值
+    double radius = input.protectRadius;
+    if (!std::isfinite(radius)) radius = kDefaultRadius;
+    out.config.protectRadius = std::clamp(radius, 0.0, kMaxRadius);
+
     for (auto const& raw : input.whitelist) {
         std::string const id = trimLower(raw);
         if (id.empty()) continue;
@@ -38,24 +46,28 @@ NormalizedConfig normalize(SweepConfig input) {
         }
     }
     for (int id : input.dimensions) {
-        if (id < 0) continue;
+        if (id < 0 || id > 2) continue; // BDS 只有 0/1/2，别的写进来是打错字，丢掉并提示
         if (std::find(out.config.dimensions.begin(), out.config.dimensions.end(), id) == out.config.dimensions.end()) {
             out.config.dimensions.push_back(id);
         }
     }
 
     if (out.config.maxItemsPerDimension == 0 && out.config.maxMobsPerDimension == 0) {
-        out.warnings.push_back("两个上限都是 0，等于什么都不清；已回退为 200/120");
-        out.config.maxItemsPerDimension = 200;
-        out.config.maxMobsPerDimension  = 120;
+        out.warnings.push_back("两个上限都写成了 0，等同于关掉自动清理；要恢复请改成非 0");
     }
     if (out.config.intervalSeconds != input.intervalSeconds) {
         out.warnings.push_back("intervalSeconds 超出 10..86400，已钳制");
     }
+    if (out.config.protectRadius != input.protectRadius) {
+        out.warnings.push_back("protectRadius 超出 0..256，已钳制");
+    }
     return out;
 }
 
-int overflow(int count, int cap) { return count > cap ? count - cap : 0; }
+int overflow(int count, int cap) {
+    if (cap <= 0) return 0;
+    return count > cap ? count - cap : 0;
+}
 
 bool isProtected(bool keepNameTagged, bool hasNameTag, bool keepTamed, bool tamed, bool whitelisted) {
     if (whitelisted) return true;
@@ -64,18 +76,32 @@ bool isProtected(bool keepNameTagged, bool hasNameTag, bool keepTamed, bool tame
     return false;
 }
 
+bool withinProtection(double squaredDistance, double radius) {
+    if (!(radius > 0.0)) return false;
+    if (!std::isfinite(squaredDistance)) return false; // 没有玩家可参照，不算保护
+    return squaredDistance < radius * radius;
+}
+
 std::vector<std::size_t> pickRemovals(std::vector<Candidate> const& candidates, int need) {
-    std::vector<std::size_t> removable;
-    removable.reserve(candidates.size());
-    for (auto const& candidate : candidates) {
-        if (!candidate.protectedFromRemoval) removable.push_back(candidate.index);
-    }
-    std::sort(removable.begin(), removable.end(), [&](std::size_t lhs, std::size_t rhs) {
-        return candidates[lhs].distance > candidates[rhs].distance;
-    });
     if (need <= 0) return {};
-    if (static_cast<int>(removable.size()) > need) removable.resize(static_cast<std::size_t>(need));
-    return removable;
+
+    std::vector<std::size_t> pool;
+    pool.reserve(candidates.size());
+    for (auto const& candidate : candidates) {
+        if (!candidate.protectedFromRemoval) pool.push_back(candidate.index);
+    }
+
+    auto const wanted = static_cast<std::size_t>(need);
+    if (pool.size() <= wanted) return pool; // 能动的全得动，挑都不用挑
+
+    // 只要最远的那 wanted 个，没必要把整个列表排干净：nth_element 平均 O(n)，sort 是 O(n log n)。
+    // 掉落物上限通常只比实际多几十个，n 上百时这一步从几千次比较降到几百次。
+    std::nth_element(pool.begin(), pool.begin() + static_cast<std::ptrdiff_t>(wanted), pool.end(),
+                     [&](std::size_t lhs, std::size_t rhs) {
+                         return candidates[lhs].distance > candidates[rhs].distance;
+                     });
+    pool.resize(wanted);
+    return pool;
 }
 
 bool dimensionAllowed(std::vector<int> const& allowedDimensions, int dimensionId) {
