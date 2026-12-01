@@ -25,10 +25,16 @@ jobs:
           g++ -std=c++20 -Wall -Wextra -I src -I tests/stub tests/domain_tests.cpp \
               src/domain/Sweeper.cpp src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o domain_tests
           ./domain_tests
-      - name: Validate JSON resources
+      # 整场戏：造一片场地，500 个掉落物、300 只僵尸、三个维度，看规则叠起来还是不是那个意思
+      - name: Simulate a world
+        run: |
+          g++ -std=c++20 -Wall -Wextra -I src -I tests/stub tests/scenario_tests.cpp \
+              src/domain/Sweeper.cpp src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o scenario_tests
+          ./scenario_tests
+      - name: Check manifest
         run: |
           python3 -m json.tool manifest.json > /dev/null
-          python3 -m json.tool lip.toml > /dev/null || true
+          grep -q '^version = ' lip.toml
 
   build:
     runs-on: windows-latest

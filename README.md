@@ -108,7 +108,10 @@ g++ -std=c++20 -I src tests/core_tests.cpp src/core/*.cpp -o core && ./core
 sudo apt install nlohmann-json3-dev
 g++ -std=c++20 -I src -I tests/stub tests/config_tests.cpp src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o cfg && ./cfg
 g++ -std=c++20 -I src -I tests/stub tests/domain_tests.cpp src/domain/Sweeper.cpp src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o dom && ./dom
+g++ -std=c++20 -I src -I tests/stub tests/scenario_tests.cpp src/domain/Sweeper.cpp src/infra/SweepConfig.cpp src/infra/Log.cpp src/core/SweepRules.cpp -o scn && ./scn
 ```
+
+最后那个不是断言的集合，是造一整片场地跑给你看：500 个掉落物里有 30 个在玩家脚边，上限 200，跑完还剩多少个、哪些没动；300 只僵尸混着村民和驯服的马，别把不该清的清了；三个维度各堆一堆，看上限到底按维度还是按全服算。它跑通了只能说明规则叠起来没走样，真机上还有 TPS 和区块加载这类事，替不了。
 
 ## 版本
 
