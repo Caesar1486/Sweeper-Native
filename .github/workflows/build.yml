@@ -47,9 +47,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/AppData/Local/.xmake
-          key: xmake-levilamina-26.60.9
+          key: xmake-levilamina-26.60.14
           restore-keys: xmake-levilamina-
-      # LL 26.60.9 源码要求 Clang 22（MSVC STL 有 STL1000 版本断言），官方 CI 同款步骤
+      # LL 26.60.14 源码要求 Clang 22（MSVC STL 有 STL1000 版本断言），官方 CI 同款步骤
       - name: Setup LLVM 22
         uses: ZhongRuoyu/setup-llvm@v0
         with:
@@ -95,7 +95,7 @@ jobs:
           $lip = (Get-ChildItem -Recurse lip -Filter lip.exe | Select-Object -First 1).FullName
           Write-Host "lip at $lip"
           Push-Location server
-          & $lip install github.com/LiteLDev/LeviLamina@26.60.9 --accept-eula
+          & $lip install github.com/LiteLDev/LeviLamina@26.60.14 --accept-eula
           Pop-Location
           Get-ChildItem server | Select-Object Name
       - name: Place mod
@@ -165,3 +165,32 @@ jobs:
           if (-not (Select-String -Path server-run.log -Pattern 'Sweeper' -Quiet)) {
             throw "server log 里没有 Sweeper，mod 没被加载"
           }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, smoke]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sweeper-bin
+          path: artifact
+      - name: Pack mod zip
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Recurse artifact -Filter Sweeper.dll | Select-Object -First 1
+          if (-not $dll) { throw "artifact 里没有 Sweeper.dll" }
+          New-Item -ItemType Directory -Force -Path pack\Sweeper | Out-Null
+          Copy-Item -Force $dll.FullName pack\Sweeper\
+          foreach ($extra in @("manifest.json","lang","resources")) {
+            $p = Join-Path $dll.Directory.Parent.FullName $extra
+            if (-not (Test-Path $p)) { $p = Join-Path $dll.Directory.FullName $extra }
+            if (Test-Path $p) { Copy-Item -Recurse -Force $p pack\Sweeper\ }
+          }
+          Get-ChildItem -Recurse pack | Select-Object FullName
+          Compress-Archive -Path pack\Sweeper -DestinationPath Sweeper.zip -Force
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Sweeper.zip

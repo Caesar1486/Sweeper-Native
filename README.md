@@ -115,7 +115,7 @@ g++ -std=c++20 -I src -I tests/stub tests/scenario_tests.cpp src/domain/Sweeper.
 
 ## 版本
 
-1.0.0，对应 LeviLamina 26.60.x。
+1.0.1，对应 LeviLamina 26.60.x（CI 对 26.60.14 构建）。
 
 ## 许可
 

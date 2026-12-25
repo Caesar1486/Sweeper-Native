@@ -18,7 +18,7 @@ end
 
 target("Sweeper")
     add_rules("@levibuildscript/linkrule")
-    add_rules("@levibuildscript/modpacker", {modVersion = "2.0.0"}) -- 固定打包版本，否则 git describe 回落到 0.0.0
+    add_rules("@levibuildscript/modpacker", {modVersion = "1.0.1"}) -- 固定打包版本，否则 git describe 回落到 0.0.0
     if is_plat("windows") then
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1")
         add_defines("LL_MEMORY_OPERATORS") -- 让 src/memory.cpp 生效，否则 LL 拒绝加载
